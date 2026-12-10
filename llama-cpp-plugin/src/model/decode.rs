@@ -1144,9 +1144,64 @@ mod tests {
     #[test]
     #[ignore]
     fn test_mtp_text_generation_with_real_gemma4_model() {
+        let (output, mtp_active) = generate_with_mtp(
+            "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
+            "unsloth/gemma-4-12B-it-qat-GGUF",
+            Some("mtp-gemma-4-12B-it.gguf"),
+        );
+        assert!(mtp_active, "Gemma 4 MTP fell back to ordinary decoding");
+        assert!(
+            !output.contains("<|channel>"),
+            "thought channel must not leak into the output, got {output:?}"
+        );
+    }
+
+    /// Same-file MTP must stay active on Qwen 3.6. Expected to fail until the
+    /// draft decode failure (`llama_decode(ctx_dft)` rc=-1) is fixed (#36).
+    ///
+    /// ```bash
+    /// cargo test -p jobworkerp-llama-cpp-plugin test_mtp_text_generation_with_real_qwen36_model \
+    ///     --release -- --ignored --test-threads=1 --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn test_mtp_text_generation_with_real_qwen36_model() {
+        let (_, mtp_active) = generate_with_mtp(
+            "Qwen3.6-27B-UD-Q4_K_XL.gguf",
+            "unsloth/Qwen3.6-27B-MTP-GGUF",
+            None,
+        );
+        assert!(mtp_active, "Qwen 3.6 MTP fell back to ordinary decoding");
+    }
+
+    /// Regression for #67: same-file MTP on the Qwen 3.6 MoE GGUF aborted the
+    /// process because its MTP tensors were not loaded. Completing generation
+    /// is the contract here; whether MTP stays active is tracked by #36, which
+    /// still makes this model fall back to ordinary decoding.
+    ///
+    /// ```bash
+    /// cargo test -p jobworkerp-llama-cpp-plugin test_mtp_text_generation_with_real_qwen36_moe_model \
+    ///     --release -- --ignored --test-threads=1 --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn test_mtp_text_generation_with_real_qwen36_moe_model() {
+        generate_with_mtp(
+            "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+            "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+            None,
+        );
+    }
+
+    /// Generate once with MTP enabled and return the output together with
+    /// whether MTP is still active afterwards. Both the init-time and the
+    /// run-time fallback replace the MTP context with an ordinary one, so a
+    /// non-empty output alone cannot tell MTP from fallback.
+    /// `draft_model` is fetched from `hf_repo`; `None` means same-file MTP.
+    fn generate_with_mtp(model: &str, hf_repo: &str, draft_model: Option<&str>) -> (String, bool) {
         let config = LlamaModelConfig {
-            model: "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf".to_string(),
-            hf_repo: Some("unsloth/gemma-4-12B-it-qat-GGUF".to_string()),
+            model: model.to_string(),
+            hf_repo: Some(hf_repo.to_string()),
             key_value_overrides: None,
             disable_gpu: false,
             seed: Some(1234),
@@ -1167,12 +1222,12 @@ mod tests {
                 p_min: 0.0,
                 draft_type_k: None,
                 draft_type_v: None,
-                draft_model: Some("mtp-gemma-4-12B-it.gguf".to_string()),
-                draft_hf_repo: Some("unsloth/gemma-4-12B-it-qat-GGUF".to_string()),
+                draft_model: draft_model.map(str::to_string),
+                draft_hf_repo: None,
             }),
         };
 
-        let mut wrapper = LlamaModelWrapper::new(config).expect("load Gemma 4 with MTP");
+        let mut wrapper = LlamaModelWrapper::new(config).expect("load model with MTP");
         let output = wrapper
             .run(InferenceArgs {
                 prompt: "Write one short sentence about Rust.".to_string(),
@@ -1183,58 +1238,13 @@ mod tests {
             .expect("MTP text generation should complete");
 
         assert!(!output.trim().is_empty(), "MTP output must not be empty");
-        println!("Gemma 4 MTP smoke output: {output}");
-    }
-
-    /// MTP smoke test with a real Qwen 3.6 MTP GGUF model from Hugging Face.
-    ///
-    /// ```bash
-    /// cargo test -p jobworkerp-llama-cpp-plugin test_mtp_text_generation_with_real_qwen36_model \
-    ///     --release -- --ignored --test-threads=1 --nocapture
-    /// ```
-    #[test]
-    #[ignore]
-    fn test_mtp_text_generation_with_real_qwen36_model() {
-        let config = LlamaModelConfig {
-            model: "Qwen3.6-27B-UD-Q4_K_XL.gguf".to_string(),
-            hf_repo: Some("unsloth/Qwen3.6-27B-MTP-GGUF".to_string()),
-            key_value_overrides: None,
-            disable_gpu: false,
-            seed: Some(1234),
-            threads: Some(8),
-            threads_batch: Some(8),
-            ctx_size: std::num::NonZeroU32::new(2048),
-            n_batch: Some(512),
-            n_ubatch: Some(512),
-            type_k: None,
-            type_v: None,
-            reuse_kv_prefix: false,
-            use_flash_attention: Some(true),
-            system_prompt: Some("You are a concise assistant.".to_string()),
-            mtmd: None,
-            mtp: Some(MtpSpeculativeConfig {
-                n_max: 2,
-                n_min: 0,
-                p_min: 0.0,
-                draft_type_k: None,
-                draft_type_v: None,
-                draft_model: None,
-                draft_hf_repo: None,
-            }),
-        };
-
-        let mut wrapper = LlamaModelWrapper::new(config).expect("load Qwen 3.6 with MTP");
-        let output = wrapper
-            .run(InferenceArgs {
-                prompt: "Write one short sentence about Rust.".to_string(),
-                max_new_tokens: Some(16),
-                seed: Some(1234),
-                ..Default::default()
-            })
-            .expect("Qwen 3.6 MTP text generation should complete");
-
-        assert!(!output.trim().is_empty(), "MTP output must not be empty");
-        println!("Qwen 3.6 MTP smoke output: {output}");
+        let mtp_active = wrapper
+            .context
+            .as_ref()
+            .and_then(SyncContext::mtp)
+            .is_some();
+        println!("{model} MTP smoke output (mtp_active={mtp_active}): {output}");
+        (output, mtp_active)
     }
 
     /// Context reuse across requests must be transparent: the reused context is
@@ -1494,6 +1504,18 @@ mod tests {
         let mut wrapper = LlamaModelWrapper::new(config).expect("Failed to load model");
         assert!(wrapper.mtmd.is_some(), "mmproj should be loaded");
 
+        // llama.cpp's built-in template matcher does not know the Gemma-4 turn
+        // format; without the jinja renderer the prompt degrades to plain
+        // `role: content` text and the model no longer sees the image.
+        let formatted = wrapper.format_single_turn("probe").expect("format");
+        // Whether an empty thought block follows the model turn depends on the
+        // template revision, so only the turn structure is checked.
+        assert!(
+            formatted.starts_with("<|turn>system\n")
+                && formatted.contains("<|turn>user\nprobe<turn|>\n<|turn>model\n"),
+            "prompt must use the Gemma-4 chat template, got {formatted:?}"
+        );
+
         let args = InferenceArgs {
             prompt: "What do you see in this image?".to_string(),
             sample_len: Some(512),
@@ -1508,6 +1530,18 @@ mod tests {
         let output = wrapper.run(args).expect("Multimodal generation failed");
         assert!(!output.is_empty(), "Output should not be empty");
         println!("Multimodal output: {output}");
+        // The fixture is a sunset over a city skyline.
+        let lower = output.to_lowercase();
+        assert!(
+            ["sun", "sky", "city", "skyline"]
+                .iter()
+                .any(|w| lower.contains(w)),
+            "output should describe the image, got {output:?}"
+        );
+        assert!(
+            !output.contains("<|channel>"),
+            "thought channel must not leak into the output, got {output:?}"
+        );
     }
 
     /// Regression: with `reuse_kv_prefix=true`, a multimodal request between two

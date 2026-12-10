@@ -758,8 +758,10 @@ async fn test_hierarchical_chunking_and_batch_consistency() {
         use_cpu: true,
         max_seq_length: 128,
         model_type: ModelType::Gguf as i32,
-        model_id: "Qwen/Qwen3-Embedding-4B-GGUF".to_string(),
-        model_files: vec!["Qwen3-Embedding-4B-Q4_K_M.gguf".to_string()],
+        // Small model: this test checks chunk boundaries and batch/individual
+        // consistency, not embedding quality, and runs on CPU in CI.
+        model_id: "Qwen/Qwen3-Embedding-0.6B-GGUF".to_string(),
+        model_files: vec!["Qwen3-Embedding-0.6B-Q8_0.gguf".to_string()],
         tokenizer_model_id: None,
         dtype: Some(DType::F32 as i32),
         chunking_config: Some(HierarchicalChunkingConfig {

@@ -54,7 +54,7 @@ prost = { workspace = true }
 dotenvy = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
-lru = { version = "0.16" }         # For cache.rs
+lru = { version = "0.18" }         # For cache.rs
 
 [build-dependencies]
 prost-build = { workspace = true }

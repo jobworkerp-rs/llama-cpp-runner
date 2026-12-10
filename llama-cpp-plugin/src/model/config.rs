@@ -269,6 +269,12 @@ impl LlamaModelConfig {
         resolve_model_files(&self.model, self.hf_repo.as_deref())
     }
 
+    /// Whether models are loaded with their MTP layers (llama.cpp skips them by
+    /// default, which MTP draft contexts cannot tolerate).
+    pub(in crate::model) fn loads_mtp_layers(&self) -> bool {
+        self.mtp.is_some()
+    }
+
     /// Convert the MTP draft model to a path - may download from huggingface.
     pub(in crate::model) fn get_or_load_mtp_draft_model(&self) -> Result<Option<Vec<PathBuf>>> {
         let Some(mtp) = &self.mtp else {
@@ -721,17 +727,21 @@ pub(in crate::model) fn shared_backend() -> &'static LlamaBackend {
 }
 
 /// Build a string capturing every config field that affects how the model is
-/// loaded (resolved paths, GPU offload, KV overrides) — i.e. the inputs to
-/// `LlamaModel::load_from_file`. Two configs that load an identical model
-/// produce the same string. Context-side settings (ctx_size/n_batch/mtmd) are
-/// excluded: they don't affect the model, and mmproj is rebuilt per wrapper.
+/// loaded (resolved paths, GPU offload, KV overrides, MTP layers) — i.e. the
+/// inputs to `LlamaModel::load_from_file`. Two configs that load an identical
+/// model produce the same string. Context-side settings (ctx_size/n_batch/mtmd,
+/// MTP draft tuning) are excluded: they don't affect the model, and mmproj is
+/// rebuilt per wrapper.
 pub(in crate::model) fn model_load_identity(
     model_paths: &[PathBuf],
     config: &LlamaModelConfig,
 ) -> String {
     format!(
-        "paths={:?};disable_gpu={};kv_overrides={:?}",
-        model_paths, config.disable_gpu, config.key_value_overrides
+        "paths={:?};disable_gpu={};kv_overrides={:?};load_mtp={}",
+        model_paths,
+        config.disable_gpu,
+        config.key_value_overrides,
+        config.loads_mtp_layers()
     )
 }
 
@@ -1170,5 +1180,36 @@ mod tests {
             ..LlamaModelConfig::default()
         };
         assert_eq!(id_base, model_load_identity(&paths, &bigger_ctx));
+
+        // Enabling MTP loads the MTP layers → different identity, so a model
+        // shared in-process is never reused without the tensors MTP needs.
+        assert_ne!(id_base, model_load_identity(&paths, &mtp_enabled_config(3)));
+
+        // MTP draft-step tuning is context-side → identity unchanged.
+        assert_eq!(
+            model_load_identity(&paths, &mtp_enabled_config(3)),
+            model_load_identity(&paths, &mtp_enabled_config(8))
+        );
+    }
+
+    fn mtp_enabled_config(n_max: u32) -> LlamaModelConfig {
+        LlamaModelConfig {
+            mtp: MtpSpeculativeConfig::from_runner_settings(
+                Some(jobworkerp_llama_protobuf::MtpSpeculativeSettings {
+                    enabled: true,
+                    n_max: Some(n_max),
+                    ..Default::default()
+                }),
+                None,
+                None,
+            ),
+            ..LlamaModelConfig::default()
+        }
+    }
+
+    #[test]
+    fn test_loads_mtp_layers_follows_mtp_enablement() {
+        assert!(!LlamaModelConfig::default().loads_mtp_layers());
+        assert!(mtp_enabled_config(3).loads_mtp_layers());
     }
 }

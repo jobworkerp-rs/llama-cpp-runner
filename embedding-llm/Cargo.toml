@@ -19,7 +19,7 @@ proto = { workspace = true }
 
 anyhow = { workspace = true }
 async-trait = { workspace = true }
-command-utils = { path = "../modules/command-utils" }
+command-utils = { workspace = true }
 dotenvy = { workspace = true }
 encoding_rs = { workspace = true }
 hf-hub-utils = { workspace = true }

@@ -219,6 +219,15 @@ impl Drop for LlamaCppPlugin {
     }
 }
 
+const LEGACY_RUN_FAILED: &str = "legacy run failed";
+
+/// Render an error for the host, keeping the whole `context` chain: the
+/// outermost message alone (`Display`) hides the root cause such as an OOM
+/// from llama.cpp, leaving CI and job results undiagnosable.
+fn error_to_wire(e: &anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
 /// Legacy `LlamaArg` path. `LlamaModelWrapper::run` does not expose a sink,
 /// so this body cannot be aborted mid-decode; callers must wait for it to
 /// finish before signalling cancellation upstream.
@@ -230,7 +239,7 @@ fn dispatch_legacy(wrapper: &mut LlamaModelWrapper, arg: Vec<u8>) -> DispatchOut
     tracing::debug!("LLMRunner run: {args:?}");
     let text = match wrapper.run(args.clone().into()) {
         Ok(t) => t,
-        Err(e) => return DispatchOutcome::Err(e.context("failed to decode")),
+        Err(e) => return DispatchOutcome::Err(e.context(LEGACY_RUN_FAILED)),
     };
     tracing::debug!("END OF LLMRunner: {text:?}");
     let buf = LlamaArg {
@@ -935,7 +944,7 @@ impl PluginV2 for LlamaCppPlugin {
             tracing::debug!("LLMRunner load: {settings:?}");
             self.load_model(settings.into())
         })()
-        .map_err(|e| e.to_string())
+        .map_err(|e| error_to_wire(&e))
     }
 
     async fn run(
@@ -1011,7 +1020,7 @@ impl PluginV2 for LlamaCppPlugin {
             Ok(DispatchOutcome::Done(bytes)) => Ok(bytes),
             Ok(DispatchOutcome::Cancelled) => Err(CANCELLED.to_string()),
             Ok(DispatchOutcome::Err(_)) if cancel_observed => Err(CANCELLED.to_string()),
-            Ok(DispatchOutcome::Err(e)) => Err(e.to_string()),
+            Ok(DispatchOutcome::Err(e)) => Err(error_to_wire(&e)),
             Err(e) => Err(format!("join error: {e}")),
         };
         (result, metadata)
@@ -1186,7 +1195,7 @@ impl PluginV2 for LlamaCppPlugin {
                     )
                     .await;
                 }
-                Some(StreamItem::Error(e)) => break Err(e.to_string()),
+                Some(StreamItem::Error(e)) => break Err(error_to_wire(&e)),
                 None => break Ok(()),
             }
         };
@@ -1286,6 +1295,7 @@ mod test {
 LLAMA_MODEL=Qwen3-0.6B-Q4_K_M.gguf
 LLAMA_HF_REPO=unsloth/Qwen3-0.6B-GGUF
 LLAMA_DISABLE_GPU=true
+LLAMA_CTX_SIZE=4096
 LLAMA_THREADS=8
 LLAMA_USE_FLASH_ATTENTION=false
 ";
@@ -1297,6 +1307,40 @@ LLAMA_USE_FLASH_ATTENTION=false
         }
         Some(plugin)
     }
+
+    #[test]
+    fn error_to_wire_includes_the_cause_chain() {
+        let err = anyhow!("cudaMalloc failed").context("unable to create the llama_context");
+        assert_eq!(
+            error_to_wire(&err),
+            "unable to create the llama_context: cudaMalloc failed"
+        );
+    }
+
+    #[test]
+    fn error_to_wire_without_a_chain_matches_display() {
+        let err = anyhow!("llama_model is not loaded");
+        assert_eq!(error_to_wire(&err), err.to_string());
+    }
+
+    #[tokio::test]
+    async fn test_legacy_run_error_reports_the_root_cause() {
+        let Some(mut plugin) = setup_plugin_or_skip() else {
+            return;
+        };
+        let request = LlamaArg {
+            prompt: String::new(),
+            medias: vec![],
+            ..Default::default()
+        };
+        let (res, _) = plugin
+            .run(request.encode_to_vec(), HashMap::new(), None)
+            .await;
+        let err = res.expect_err("empty prompt must be rejected");
+        assert!(err.contains(LEGACY_RUN_FAILED), "{err}");
+        assert!(err.contains("prompt is empty"), "{err}");
+    }
+
     #[tokio::test]
     async fn test_plugin_runner() {
         tracing_subscriber::fmt::init();
@@ -1309,6 +1353,7 @@ LLAMA_HF_REPO=unsloth/Qwen3-0.6B-GGUF #elyza/Llama-3-ELYZA-JP-8B-GGUF # legraphi
 #LLAMA_HF_REPO=grapevine-AI/c4ai-command-r-plus-08-2024-gguf # legraphista/Phi-3-medium-128k-instruct-IMat-GGUF # bartowski/Meta-Llama-3.1-8B-Instruct-GGUF #TheBloke/Llama-2-7B-Chat-GGUF
 
 LLAMA_DISABLE_GPU=true
+LLAMA_CTX_SIZE=4096
 LLAMA_SEED=1024
 LLAMA_THREADS=8
 LLAMA_USE_FLASH_ATTENTION=false

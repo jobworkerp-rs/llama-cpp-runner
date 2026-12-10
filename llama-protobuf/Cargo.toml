@@ -2,11 +2,12 @@
 name = "jobworkerp-llama-protobuf"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
-command-utils = { path = "../modules/command-utils" }
+command-utils = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 prost = { workspace = true }

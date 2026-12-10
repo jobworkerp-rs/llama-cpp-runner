@@ -156,7 +156,7 @@ impl PluginRunner for EmbeddingLlmRunnerPlugin {
    - `tokenizer_model_id`の指定確認
 
 3. **メモリ不足**
-   - `use_cpu`フラグの確認
+   - `use_cpu`フラグの確認（`true` でモデルの全レイヤーと KV キャッシュを CPU に置きます。CUDA ビルドでは compute buffer が GPU に確保されることがあります）
    - `max_seq_length`の調整
 
 ### デバッグ

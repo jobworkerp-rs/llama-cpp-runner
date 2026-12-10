@@ -18,7 +18,7 @@ exclude = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 authors = ["sutr"]
 description = "Job-Worker plugin using llama"
@@ -31,10 +31,10 @@ anyhow = "1"
 # the V2 plugin FFI boundary. async-ffi is re-exported from
 # jobworkerp-plugin-abi, but pinning it here as well guarantees that any
 # direct uses in the workspace resolve to the same patch as the ABI crate.
-async-ffi = "=0.5.0"
+async-ffi = "=0.5.1"
 async-trait = "0.1"
 clap = { version = "4.5", features = ["derive"] }
-command-utils = { git = "https://github.com/sutr-app/command-utils", branch = "main" }
+command-utils = { path = "modules/command-utils" }
 debug_stub_derive = "0.3"
 dotenvy = { version = "0.15" }
 encoding_rs = "0.8"

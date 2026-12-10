@@ -1,7 +1,7 @@
 name: Release
 
-# Maintained in the private gitea source and published to this repository by
-# its release sync together with the rest of .github/; edit it there, not here.
+# Maintained in a private source repository and published here by its release
+# sync together with the rest of .github/; changes made here are overwritten.
 # The release sync pushes a vMAJOR.MINOR.PATCH tag, which builds every plugin
 # for every supported platform and attaches the binaries, SHA256SUMS and
 # build provenance attestations to the GitHub Release for the tag.
@@ -59,7 +59,6 @@ jobs:
           - name: linux-x86_64-cpu
             runs_on: ubuntu-24.04
             features: ''
-            platform: linux-x86_64
             lib_ext: so
             asset_suffix: -x86_64_v3-linux
             extra_env: MAX_GLIBC=2.39 MAX_GLIBCXX=3.4.33 RUSTFLAGS=-Ctarget-cpu=x86-64-v3
@@ -72,16 +71,14 @@ jobs:
           - name: linux-x86_64-cuda
             runs_on: lookback-linux-cuda
             features: cuda
-            platform: linux-x86_64
             lib_ext: so
             asset_suffix: _cuda-x86_64_v3-linux-cuda12.8-cc89
-            extra_env: MAX_GLIBC=2.39 MAX_GLIBCXX=3.4.33 RUSTFLAGS=-Ctarget-cpu=x86-64-v3 CMAKE_CUDA_ARCHITECTURES=89 CMAKE_POSITION_INDEPENDENT_CODE=ON REQUIRED_NEEDED=libcuda.so.1
+            extra_env: MAX_GLIBC=2.39 MAX_GLIBCXX=3.4.33 RUSTFLAGS=-Ctarget-cpu=x86-64-v3 CMAKE_CUDA_ARCHITECTURES=89 CMAKE_POSITION_INDEPENDENT_CODE=ON REQUIRED_DEPS=libcuda.so.1
           # GitHub-hosted Apple Silicon: the self-hosted macOS runner of the
           # organization is dedicated to another repository.
           - name: darwin-arm64-metal
             runs_on: macos-15
             features: metal
-            platform: darwin-arm64
             lib_ext: dylib
             asset_suffix: _metal-aarch64-darwin
             extra_env: MACOSX_DEPLOYMENT_TARGET=14.0
@@ -101,10 +98,10 @@ jobs:
           done
 
       - name: Install protoc
-        run: bash scripts/install-protoc.sh "${RUNNER_TEMP}/protoc"
+        uses: sutr-app/portable-binary-release/install-protoc@5d418450aa2aabbdf39c21e44c5696bc695ab594 # v1.0.2
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
 
@@ -146,20 +143,39 @@ jobs:
 
       # Compressed in the publish job: neither macOS nor the k8s runner image
       # is guaranteed to ship xz.
-      - name: Verify and stage plugins under their release names
+      - name: Stage plugins under their release names
+        id: staged
         env:
-          PLATFORM: ${{ matrix.platform }}
           LIB_EXT: ${{ matrix.lib_ext }}
           ASSET_SUFFIX: ${{ matrix.asset_suffix }}
         run: |
           mkdir -p dist
+          echo 'files<<EOF' >>"${GITHUB_OUTPUT}"
           for plugin in ${PLUGINS}; do
             lib=${plugin#*:}
-            built="target/release/lib${lib}.${LIB_EXT}"
-            bash scripts/verify-plugin-artifact.sh "${built}" "${PLATFORM}"
-            cp "${built}" "dist/${lib}${ASSET_SUFFIX}.${LIB_EXT}"
+            staged="dist/${lib}${ASSET_SUFFIX}.${LIB_EXT}"
+            cp "target/release/lib${lib}.${LIB_EXT}" "${staged}"
+            echo "${staged}" >>"${GITHUB_OUTPUT}"
           done
+          echo EOF >>"${GITHUB_OUTPUT}"
           ls -l dist
+
+      # What makes a plugin unusable on the user's machine: the FFI entry
+      # points the jobworkerp loader resolves, the platform floors set by
+      # extra_env, and dynamic dependencies the release must not carry (the
+      # CUDA runtime libraries are linked statically; libcuda.so.1, the
+      # driver, is required on the CUDA build).
+      - name: Verify plugins
+        uses: sutr-app/portable-binary-release/verify-binary@5d418450aa2aabbdf39c21e44c5696bc695ab594 # v1.0.2
+        with:
+          files: ${{ steps.staged.outputs.files }}
+          kind: shared-library
+          max-glibc: ${{ env.MAX_GLIBC }}
+          max-glibcxx: ${{ env.MAX_GLIBCXX }}
+          macos-deployment-target: ${{ env.MACOSX_DEPLOYMENT_TARGET }}
+          required-symbols: load_multi_method_plugin_v2 free_multi_method_plugin_v2
+          forbidden-deps: 'libnccl* libcudart* libcublas*'
+          required-deps: ${{ env.REQUIRED_DEPS }}
 
       # Stored uncompressed: the publish job compresses with xz anyway, and
       # zipping the CUDA plugins (statically linked cuBLAS, over 1 GB each)
@@ -214,7 +230,7 @@ jobs:
           subject-path: dist/*.xz
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}

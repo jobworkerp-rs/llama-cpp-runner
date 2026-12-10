@@ -94,7 +94,7 @@ non-streaming の `token_count` メソッドは、load 済みモデルの tokeni
 
 - `model`: ローカルのモデルパス、またはカンマ区切りのモデルファイル名
 - `hf_repo`: `model` を解決する Hugging Face リポジトリ
-- `disable_gpu`: GPU offload を無効化
+- `disable_gpu`: モデルの全レイヤーと KV キャッシュを CPU に置きます。CUDA ビルドでは、大きな prompt batch を GPU で処理するための compute buffer が GPU に確保されることがあります
 - `threads`: 生成時のスレッド数
 - `threads_batch`: prompt / batch 処理のスレッド数
 - `ctx_size`: コンテキストサイズ
@@ -113,6 +113,8 @@ non-streaming の `token_count` メソッドは、load 済みモデルの tokeni
 ### MTP speculative decoding
 
 MTP は text-only の `run`、`chat`、`completion` で利用できます。各ステップは `min(n_max, n_batch - 1, 残り出力数)` 個まで draft し、target model で検証して一致した先頭列を accept した後、両方の KV cache を確定位置まで rollback します。media を含むリクエストでは warning を記録し、通常の multimodal decode にフォールバックします。
+
+`mtp` を指定すると、target model と draft model（指定した場合）を MTP 層込みでロードします。llama.cpp は既定ではこの層を読み込まないため、MTP を有効にすると、その分メモリ使用量が増えます。`draft_model` を省略した場合は、target GGUF 内の MTP block で draft します（same-file MTP）。そのモデルが MTP block を持たない場合は、warning を記録して通常 decode を使います。
 
 MTP context の初期化、または出力を stream する前の実行に失敗した場合は、warning を記録し speculative KV state を破棄して、同一リクエストを通常 decode で再試行します。すでに出力を stream した後の失敗では、クライアント可視のテキストを重複させないため error を返します。`reuse_kv_prefix=true` を指定した場合も warning を記録し、そのリクエストは通常 text decode を選択します。
 

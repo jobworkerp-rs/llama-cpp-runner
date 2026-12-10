@@ -16,9 +16,28 @@ use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::token::LlamaToken;
 use std::ops::ControlFlow;
 
-// Routes a chat template to its Rust renderer (Gemma4 first, then Qwen),
-// returning `None` when the template is not a ported format. Kept as a free
-// function so the routing decision is testable without loading a GGUF model.
+/// Chat template formats with a Rust jinja renderer in `oai_chat`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::model) enum PortedTemplate {
+    Gemma4,
+    QwenTagged,
+}
+
+/// Single routing point for ported formats, shared by the tool and non-tool
+/// paths so both always pick the same renderer. Gemma4 is checked first.
+pub(in crate::model) fn detect_ported_template(template_str: &str) -> Option<PortedTemplate> {
+    if crate::oai_chat::is_gemma4_tool_template(template_str) {
+        Some(PortedTemplate::Gemma4)
+    } else if crate::oai_chat::is_qwen_tagged_tool_template(template_str) {
+        Some(PortedTemplate::QwenTagged)
+    } else {
+        None
+    }
+}
+
+// Renders a tool-calling prompt through the ported Rust renderer, returning
+// `None` when the template is not a ported format. Kept as a free function so
+// the routing decision is testable without loading a GGUF model.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::model) fn render_ported_tool_template_result(
     template_str: &str,
@@ -30,36 +49,50 @@ pub(in crate::model) fn render_ported_tool_template_result(
     enable_thinking: bool,
     parallel_tool_calls: bool,
 ) -> Result<Option<crate::oai_chat::ToolChatTemplateResult>> {
-    if crate::oai_chat::is_gemma4_tool_template(template_str) {
-        return crate::oai_chat::render_gemma4_tool_chat_template(
-            template_str,
-            oai_messages_json,
-            Some(tools_json),
-            tool_choice,
-            chat_template_kwargs,
-            add_generation_prompt,
-            enable_thinking,
-            parallel_tool_calls,
-        )
-        .map(Some);
-    }
-    if crate::oai_chat::is_qwen_tagged_tool_template(template_str) {
-        return crate::oai_chat::render_qwen_tool_chat_template(
-            template_str,
-            oai_messages_json,
-            Some(tools_json),
-            tool_choice,
-            chat_template_kwargs,
-            add_generation_prompt,
-            // Share the single `enable_thinking` value resolved by the caller so
-            // the Rust-rendered prompt and parser agree on whether the assistant
-            // turn opens a <think> block.
-            enable_thinking,
-            parallel_tool_calls,
-        )
-        .map(Some);
-    }
-    Ok(None)
+    let render = match detect_ported_template(template_str) {
+        Some(PortedTemplate::Gemma4) => crate::oai_chat::render_gemma4_tool_chat_template,
+        Some(PortedTemplate::QwenTagged) => crate::oai_chat::render_qwen_tool_chat_template,
+        None => return Ok(None),
+    };
+    render(
+        template_str,
+        oai_messages_json,
+        Some(tools_json),
+        tool_choice,
+        chat_template_kwargs,
+        add_generation_prompt,
+        // Share the single `enable_thinking` value resolved by the caller so
+        // the Rust-rendered prompt and parser agree on whether the assistant
+        // turn opens a <think> block.
+        enable_thinking,
+        parallel_tool_calls,
+    )
+    .map(Some)
+}
+
+/// Render plain `(role, content)` messages (no tools, thinking off) through a
+/// ported Rust jinja renderer, ending with the assistant generation prompt.
+/// Returns `Ok(None)` when the template is not a ported format.
+///
+/// Only reached when llama.cpp's built-in template matcher rejects the
+/// template (e.g. Gemma-4's `<|turn>` format). Qwen tagged templates normally
+/// pass the built-in matcher as ChatML, so the Qwen arm is a safety net.
+pub(in crate::model) fn render_ported_chat_template(
+    template_str: &str,
+    raw_messages: &[(String, String)],
+) -> Result<Option<String>> {
+    let render = match detect_ported_template(template_str) {
+        Some(PortedTemplate::Gemma4) => crate::oai_chat::render_gemma4_chat_prompt,
+        Some(PortedTemplate::QwenTagged) => crate::oai_chat::render_qwen_chat_prompt,
+        None => return Ok(None),
+    };
+    let messages = serde_json::Value::Array(
+        raw_messages
+            .iter()
+            .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+            .collect(),
+    );
+    render(template_str, &messages).map(Some)
 }
 
 /// Length of the longest common prefix of two token slices. Used for KV prefix
@@ -662,6 +695,88 @@ mod tests {
             true,
         )
         .expect("legacy template should be skipped");
+
+        assert!(result.is_none());
+    }
+
+    fn raw(messages: &[(&str, &str)]) -> Vec<(String, String)> {
+        messages
+            .iter()
+            .map(|(role, content)| ((*role).to_string(), (*content).to_string()))
+            .collect()
+    }
+
+    fn render_gemma4(messages: &[(&str, &str)]) -> String {
+        let template = template_fixture("google-gemma-4-31B-it.jinja");
+        render_ported_chat_template(&template, &raw(messages))
+            .expect("render gemma4 chat template")
+            .expect("gemma4 template should be ported")
+    }
+
+    #[test]
+    fn test_detect_ported_template_routes_each_fixture() {
+        let detect = |name: &str| detect_ported_template(&template_fixture(name));
+        assert_eq!(
+            detect("google-gemma-4-31B-it.jinja"),
+            Some(PortedTemplate::Gemma4)
+        );
+        assert_eq!(detect("Qwen3.5-4B.jinja"), Some(PortedTemplate::QwenTagged));
+        assert_eq!(detect("StepFun3.5-Flash.jinja"), None);
+    }
+
+    #[test]
+    fn test_render_ported_chat_template_gemma4_system_and_user() {
+        let prompt = render_gemma4(&[("system", "You are a helpful assistant."), ("user", "hi")]);
+
+        // The empty thought block the template appends must survive.
+        assert_eq!(
+            prompt,
+            "<|turn>system\nYou are a helpful assistant.<turn|>\n\
+             <|turn>user\nhi<turn|>\n\
+             <|turn>model\n<|channel>thought\n<channel|>"
+        );
+    }
+
+    #[test]
+    fn test_render_ported_chat_template_gemma4_keeps_media_marker_in_user_turn() {
+        let marker = "<__media__>";
+        let prompt = render_gemma4(&[("user", &format!("What do you see?\n{marker}"))]);
+
+        assert_eq!(prompt.matches(marker).count(), 1);
+        assert!(prompt.contains(&format!("<|turn>user\nWhat do you see?\n{marker}<turn|>")));
+    }
+
+    #[test]
+    fn test_render_ported_chat_template_gemma4_multi_turn() {
+        let prompt = render_gemma4(&[
+            ("user", "first question"),
+            ("assistant", "first answer"),
+            ("user", "second question"),
+        ]);
+
+        assert!(prompt.contains("<|turn>user\nfirst question<turn|>"));
+        assert!(prompt.contains("<|turn>model\nfirst answer"));
+        assert!(prompt.contains("<|turn>user\nsecond question<turn|>"));
+        assert!(prompt.ends_with("<|turn>model\n<|channel>thought\n<channel|>"));
+    }
+
+    #[test]
+    fn test_render_ported_chat_template_qwen_without_tools() {
+        let template = template_fixture("Qwen3.5-4B.jinja");
+        let prompt = render_ported_chat_template(&template, &raw(&[("user", "ping")]))
+            .expect("render qwen chat template")
+            .expect("qwen template should be ported");
+
+        assert!(prompt.contains("<|im_start|>user\nping<|im_end|>"));
+        assert!(!prompt.contains("<tools>"));
+        assert!(prompt.ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n"));
+    }
+
+    #[test]
+    fn test_render_ported_chat_template_returns_none_for_unported_template() {
+        let template = template_fixture("StepFun3.5-Flash.jinja");
+        let result = render_ported_chat_template(&template, &raw(&[("user", "ping")]))
+            .expect("unported template should be skipped");
 
         assert!(result.is_none());
     }

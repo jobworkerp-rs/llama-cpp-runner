@@ -107,11 +107,10 @@ struct QwenToolGrammarParameter {
     value_rule_definition: String,
 }
 
-// Phase 1 of the tool-calling Rust-ification (see
-// `ai-docs/llama-cpp-rs-upgrade-plan.md`): builds the Qwen3.5-style
-// `<tool_call>/<function>/<parameter>` GBNF grammar without the fork-only OAI
-// API. Reached from `render_qwen_tool_chat_template`, which
-// `apply_oai_template_with_tools` now routes the prompt/grammar through.
+// Builds the Qwen3.5-style `<tool_call>/<function>/<parameter>` GBNF grammar
+// in Rust, without the fork-only OAI API. Reached from
+// `render_qwen_tool_chat_template`, which `apply_oai_template_with_tools` now
+// routes the prompt/grammar through.
 //
 // `require_tools` (tool_choice == "required") and `parallel_tool_calls` mirror
 // the reference builder in llama.cpp `common/chat.cpp`:
@@ -345,6 +344,12 @@ pub(crate) fn is_qwen_tagged_tool_template(template: &str) -> bool {
         && template.contains("<tools>")
         && template.contains("enable_thinking")
         && !template.contains("tojson(ensure_ascii")
+}
+
+/// Render a plain chat prompt (no tools, thinking off) ending with the
+/// generation prompt exactly as the template emits it.
+pub(crate) fn render_qwen_chat_prompt(template: &str, messages: &Value) -> Result<String> {
+    render_qwen_template_once(template, messages, None, None, false, true)
 }
 
 fn render_qwen_template_once(

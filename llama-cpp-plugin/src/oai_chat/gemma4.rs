@@ -227,6 +227,14 @@ pub(crate) fn is_gemma4_tool_template(template: &str) -> bool {
         && template.contains(GEMMA4_STRING_DELIM)
 }
 
+/// Render a plain chat prompt (no tools, thinking off) ending with the
+/// generation prompt exactly as the template emits it. Unlike the tool path,
+/// the template's empty thought block is kept: no parser strips the output
+/// here, so without it the model emits that block into the response text.
+pub(crate) fn render_gemma4_chat_prompt(template: &str, messages: &Value) -> Result<String> {
+    render_gemma4_template_once(template, messages, None, None, false, true)
+}
+
 // Gemma4 templates call neither the Qwen-only `tojson` filter nor
 // `raise_exception`, so its env needs no extra setup.
 fn render_gemma4_template_once(

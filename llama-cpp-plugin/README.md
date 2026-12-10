@@ -94,7 +94,7 @@ Key fields:
 
 - `model`: local model path or comma-separated model file names
 - `hf_repo`: optional Hugging Face repository used to resolve `model`
-- `disable_gpu`: disables GPU offloading
+- `disable_gpu`: keeps all model layers and the KV cache on the CPU. A CUDA build may still allocate a GPU compute buffer to offload large prompt batches
 - `threads`: generation thread count
 - `threads_batch`: prompt and batch processing thread count
 - `ctx_size`: context window size
@@ -113,6 +113,8 @@ If `hf_repo` is omitted, `model` is treated as a local path. If `hf_repo` is set
 ### MTP speculative decoding
 
 MTP is supported for text-only `run`, `chat`, and `completion`. Each step drafts up to `min(n_max, n_batch - 1, remaining output)` tokens, verifies them with the target model, accepts the matching prefix, and rolls both KV caches back to the confirmed position. For requests with media, the plugin logs a warning and uses ordinary multimodal decoding instead.
+
+When `mtp` is set, the target model and the optional draft model are loaded together with their MTP layers. llama.cpp skips these layers by default, so enabling MTP uses more memory. Without `draft_model`, MTP drafts with the MTP block in the target GGUF (same-file MTP). If that model has no MTP block, the plugin logs a warning and uses ordinary decoding.
 
 If MTP context initialization or execution fails before streaming output, the plugin logs a warning, discards speculative KV state, and retries the same request with ordinary decoding. A failure after output has already been streamed is returned as an error because retrying would duplicate client-visible text. Setting `reuse_kv_prefix=true` also logs a warning and selects ordinary text decoding for that request.
 

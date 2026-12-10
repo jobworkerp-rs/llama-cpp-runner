@@ -42,14 +42,15 @@ pub(crate) use common::{
 
 // Gemma4 symbols referenced by `model.rs` through the `oai_chat::*` path.
 pub(crate) use gemma4::{
-    is_gemma4_tool_template, parse_gemma4_response, render_gemma4_tool_chat_template,
+    is_gemma4_tool_template, parse_gemma4_response, render_gemma4_chat_prompt,
+    render_gemma4_tool_chat_template,
 };
 
 // Qwen3.5 tagged symbols referenced by `model.rs` through the `oai_chat::*`
 // path.
 pub(crate) use qwen::{
     build_qwen_tool_param_index, is_qwen_tagged_tool_template, parse_qwen_tagged_response,
-    render_qwen_tool_chat_template,
+    render_qwen_chat_prompt, render_qwen_tool_chat_template,
 };
 // `build_qwen_tool_call_grammar_spec` is only reached from `model.rs`'s
 // `oai_chat::*` path in a `#[cfg(test)]` proof-of-concept, so gating the

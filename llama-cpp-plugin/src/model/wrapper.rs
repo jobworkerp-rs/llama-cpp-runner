@@ -46,6 +46,28 @@ fn new_mtp_draft_context<'a>(
     }
 }
 
+/// Layer count passed to llama.cpp to offload every layer to the GPU; any
+/// value above the model's block count means "all layers".
+const ALL_LAYERS_ON_GPU: u32 = 1000;
+
+fn model_load_params(disable_gpu: bool, load_mtp: bool) -> LlamaModelParams {
+    // llama.cpp defaults to n_gpu_layers = -1 (offload everything), so the
+    // CPU-only request must be explicit or the model and KV cache still land
+    // in VRAM.
+    let n_gpu_layers = if disable_gpu { 0 } else { ALL_LAYERS_ON_GPU };
+    LlamaModelParams::default()
+        .with_n_gpu_layers(n_gpu_layers)
+        .with_load_mtp(load_mtp)
+}
+
+/// True when same-file MTP (no separate draft GGUF) is requested on a model
+/// that declares no MTP layers. llama.cpp rejects the MTP-type context then,
+/// and the default-type retry in [`new_mtp_draft_context`] would pair the
+/// target with a non-MTP "draft", so the caller skips MTP instead.
+fn lacks_same_file_mtp_layers(has_separate_draft: bool, n_layer_nextn: u32) -> bool {
+    !has_separate_draft && n_layer_nextn == 0
+}
+
 fn json_schema_sampler(model: &LlamaModel, schema: &str) -> Result<LlamaSampler> {
     let grammar = TopLevelGrammar::from_tagged_str(GRAMMAR_TYPE_JSON, schema)
         .map_err(|error| anyhow!("llguidance grammar init failed: {error}"))?;
@@ -97,19 +119,12 @@ impl LlamaModelWrapper {
             .get_or_load_model()
             .with_context(|| "failed to get model from args")?;
 
-        // offload all layers to the gpu
-        let model_params = {
-            // #[cfg(any(feature = "cuda", feature = "vulkan"))]
-            if !config.disable_gpu {
-                LlamaModelParams::default().with_n_gpu_layers(1000)
-            } else {
-                LlamaModelParams::default()
-            }
-            // #[cfg(not(any(feature = "cuda", feature = "vulkan")))]
-            // LlamaModelParams::default()
-        };
-
-        let mut model_params = std::pin::pin!(model_params);
+        // Shared by the target and the optional draft model, as in llama.cpp's
+        // common helpers, so both carry their MTP tensors when MTP is enabled.
+        let mut model_params = std::pin::pin!(model_load_params(
+            config.disable_gpu,
+            config.loads_mtp_layers()
+        ));
         if let Some(key_value_overrides) = &config.key_value_overrides {
             for (k, v) in key_value_overrides {
                 let k = CString::new(k.as_bytes()).with_context(|| format!("invalid key: {k}"))?;
@@ -405,7 +420,16 @@ impl LlamaModelWrapper {
             .model
             .new_context(self.backend, self.ctx_params.clone())
             .with_context(|| "unable to create the llama_context")?;
-        let context = if let Some(mtp) = &self.mtp {
+        let context = if self.mtp.is_some()
+            && lacks_same_file_mtp_layers(
+                self.mtp_draft_model.is_some(),
+                self.model.n_layer_nextn(),
+            ) {
+            tracing::warn!(
+                "same-file MTP requested but the model has no MTP layers; falling back to ordinary decoding"
+            );
+            SyncContext::new(ctx)
+        } else if let Some(mtp) = &self.mtp {
             let mut draft_params = self.ctx_params.clone();
             if let Some(type_k) = mtp.draft_type_k.and_then(proto_kv_cache_type) {
                 draft_params = draft_params.with_type_k(type_k);
@@ -931,13 +955,11 @@ impl LlamaModelWrapper {
                     tracing::debug!("applied chat template for multi-turn: {}", &v);
                     Ok(v)
                 }
-                Err(e) => {
-                    tracing::warn!(
-                        "cannot apply chat template for multi-turn (using fallback): {:?}",
-                        e
-                    );
-                    Ok(Self::fallback_format_messages(raw_messages))
-                }
+                Err(builtin_err) => Ok(Self::format_with_ported_template_or_fallback(
+                    &tmpl,
+                    raw_messages,
+                    &builtin_err,
+                )),
             },
             Err(e) => {
                 tracing::warn!("no chat template available (using fallback): {:?}", e);
@@ -996,6 +1018,40 @@ impl LlamaModelWrapper {
             return Ok(result);
         }
         bail!("unsupported chat template for Rust tool calling")
+    }
+
+    /// Called when llama.cpp's built-in matcher rejects the model's template.
+    /// Ported formats (e.g. Gemma-4) are rendered through the Rust jinja
+    /// renderer; anything else degrades to the plain-text fallback.
+    fn format_with_ported_template_or_fallback(
+        tmpl: &LlamaChatTemplate,
+        raw_messages: &[(String, String)],
+        builtin_err: &llama_cpp_2::ApplyChatTemplateError,
+    ) -> String {
+        let rendered = tmpl
+            .to_str()
+            .context("model chat template is not valid UTF-8")
+            .and_then(|template_str| render_ported_chat_template(template_str, raw_messages));
+        match rendered {
+            Ok(Some(prompt)) => {
+                tracing::debug!(
+                    "built-in chat template rejected ({builtin_err:?}); rendered with the Rust jinja renderer: {prompt}"
+                );
+                prompt
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    "cannot apply chat template for multi-turn (using fallback): {builtin_err:?}"
+                );
+                Self::fallback_format_messages(raw_messages)
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "cannot apply chat template for multi-turn (built-in: {builtin_err:?}, Rust renderer: {e:#}); using fallback"
+                );
+                Self::fallback_format_messages(raw_messages)
+            }
+        }
     }
 
     pub(in crate::model) fn fallback_format_messages(raw_messages: &[(String, String)]) -> String {
@@ -1063,6 +1119,47 @@ mod tests {
         assert_eq!(fallback.context_type(), LlamaContextType::Default);
         assert_eq!(fallback.n_rs_seq(), 0);
         assert_eq!(fallback.n_outputs_max(), 1);
+    }
+
+    #[test]
+    fn model_load_params_keeps_every_layer_on_cpu_when_gpu_is_disabled() {
+        for load_mtp in [false, true] {
+            assert_eq!(model_load_params(true, load_mtp).n_gpu_layers(), 0);
+        }
+    }
+
+    #[test]
+    fn model_load_params_offloads_every_layer_when_gpu_is_enabled() {
+        for load_mtp in [false, true] {
+            assert_eq!(model_load_params(false, load_mtp).n_gpu_layers(), 1000);
+        }
+    }
+
+    #[test]
+    fn lacks_same_file_mtp_layers_only_without_draft_and_mtp_layers() {
+        // (has_separate_draft, n_layer_nextn, expected)
+        for (has_separate_draft, n_layer_nextn, expected) in [
+            (false, 0, true),
+            (false, 1, false),
+            (true, 0, false),
+            (true, 1, false),
+        ] {
+            assert_eq!(
+                lacks_same_file_mtp_layers(has_separate_draft, n_layer_nextn),
+                expected,
+                "has_separate_draft={has_separate_draft}, n_layer_nextn={n_layer_nextn}"
+            );
+        }
+    }
+
+    /// Regression for #67: same-file MTP aborted in llama.cpp because the
+    /// target was loaded without its MTP tensors.
+    #[test]
+    fn model_load_params_loads_mtp_layers_only_when_requested() {
+        for disable_gpu in [false, true] {
+            assert!(model_load_params(disable_gpu, true).load_mtp());
+            assert!(!model_load_params(disable_gpu, false).load_mtp());
+        }
     }
 
     #[test]
@@ -1725,8 +1822,7 @@ mod tests {
         );
     }
 
-    // Phase 1 end-to-end PoC (see `ai-docs/llama-cpp-rs-upgrade-plan.md`):
-    // proves the plugin-local Rust grammar builder
+    // End-to-end check that the plugin-local Rust grammar builder
     // (`oai_chat::build_qwen_tool_call_grammar_spec`) — not the fork-only OAI
     // template grammar — actually forces Qwen3.5 to emit its tagged tool-call
     // syntax during a real decode. The grammar is wired in through the normal

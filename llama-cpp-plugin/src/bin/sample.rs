@@ -136,16 +136,11 @@ fn main() -> Result<()> {
     // init LLM
     let backend = LlamaBackend::init()?;
 
-    // offload all layers to the gpu
-    let model_params = {
-        // #[cfg(any(feature = "cuda", feature = "vulkan"))]
-        if !disable_gpu {
-            LlamaModelParams::default().with_n_gpu_layers(1000)
-        } else {
-            LlamaModelParams::default()
-        }
-        // #[cfg(not(any(feature = "cuda", feature = "vulkan")))]
-        // LlamaModelParams::default()
+    // llama.cpp defaults to offloading every layer, so CPU-only must set 0.
+    let model_params = if disable_gpu {
+        LlamaModelParams::default().with_n_gpu_layers(0)
+    } else {
+        LlamaModelParams::default().with_n_gpu_layers(1000)
     };
 
     let prompt = if let Some(str) = prompt {

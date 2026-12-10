@@ -14,6 +14,34 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tracing::{debug, info};
 
+/// Layer count passed to llama.cpp to offload every layer to the GPU; any
+/// value above the model's block count means "all layers".
+const ALL_LAYERS_ON_GPU: u32 = 1000;
+
+/// `gpu_device` is only meaningful when the GPU is used: with `use_cpu` it is
+/// ignored entirely, including an invalid (negative) id. The caller already
+/// warns that the device setting is ignored, and rejecting it here would turn
+/// a CPU-only config that has always loaded into a load failure.
+fn base_model_params(use_cpu: bool, gpu_device: Option<i32>) -> Result<LlamaModelParams> {
+    if use_cpu {
+        // llama.cpp defaults to n_gpu_layers = -1 (offload everything), so the
+        // CPU-only request must be explicit or the model and KV cache still
+        // land in VRAM.
+        return Ok(LlamaModelParams::default().with_n_gpu_layers(0));
+    }
+    let params = LlamaModelParams::default().with_n_gpu_layers(ALL_LAYERS_ON_GPU);
+    match gpu_device {
+        Some(device_id) if device_id < 0 => Err(EmbeddingLlmError::configuration(format!(
+            "Invalid gpu_device: {device_id}. Must be >= 0"
+        ))),
+        Some(device_id) => {
+            info!("Setting main GPU device to: {}", device_id);
+            Ok(params.with_main_gpu(device_id))
+        }
+        None => Ok(params),
+    }
+}
+
 /// システムメモリ容量をGB単位で取得
 fn get_system_memory_gb() -> Option<usize> {
     #[cfg(target_os = "linux")]
@@ -104,25 +132,7 @@ impl LlamaCppModel {
         // Resolve model path (may download from HF if needed)
         let resolved_path = self::helpers::resolve_model_path(model_path)?;
 
-        // モデルパラメータの設定
-        let model_params = if use_cpu {
-            LlamaModelParams::default()
-        } else {
-            let mut params = LlamaModelParams::default().with_n_gpu_layers(1000); // Offload all layers to GPU
-
-            // GPU device specification (if provided)
-            if let Some(device_id) = gpu_device {
-                if device_id < 0 {
-                    return Err(EmbeddingLlmError::configuration(format!(
-                        "Invalid gpu_device: {}. Must be >= 0",
-                        device_id
-                    )));
-                }
-                info!("Setting main GPU device to: {}", device_id);
-                params = params.with_main_gpu(device_id);
-            }
-            params
-        };
+        let model_params = base_model_params(use_cpu, gpu_device)?;
 
         info!("Loading model from: {}", resolved_path.display());
         let model = {
@@ -783,6 +793,43 @@ pub struct ModelMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_model_params_keeps_every_layer_on_cpu_when_use_cpu() {
+        let params = base_model_params(true, None).unwrap();
+        assert_eq!(params.n_gpu_layers(), 0);
+    }
+
+    #[test]
+    fn base_model_params_ignores_gpu_device_when_use_cpu() {
+        let params = base_model_params(true, Some(0)).unwrap();
+        assert_eq!(params.n_gpu_layers(), 0);
+    }
+
+    #[test]
+    fn base_model_params_accepts_negative_gpu_device_when_use_cpu() {
+        let params = base_model_params(true, Some(-1)).unwrap();
+        assert_eq!(params.n_gpu_layers(), 0);
+    }
+
+    #[test]
+    fn base_model_params_offloads_every_layer_on_gpu() {
+        let params = base_model_params(false, None).unwrap();
+        assert_eq!(params.n_gpu_layers(), 1000);
+    }
+
+    #[test]
+    fn base_model_params_selects_requested_gpu_device() {
+        let params = base_model_params(false, Some(1)).unwrap();
+        assert_eq!(params.n_gpu_layers(), 1000);
+        assert_eq!(params.main_gpu(), 1);
+    }
+
+    #[test]
+    fn base_model_params_rejects_negative_gpu_device() {
+        let err = base_model_params(false, Some(-1)).unwrap_err();
+        assert!(err.to_string().contains("Invalid gpu_device: -1"), "{err}");
+    }
 
     #[test]
     fn test_validate_model_file() {
