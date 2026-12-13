@@ -62,7 +62,7 @@ jobs:
             lib_ext: so
             asset_suffix: -x86_64_v3-linux
             extra_env: MAX_GLIBC=2.39 MAX_GLIBCXX=3.4.33 RUSTFLAGS=-Ctarget-cpu=x86-64-v3
-          # The k8s runner image is Ubuntu 24.04 with CUDA 12.8. ggml kernels
+          # The k8s runner image is Ubuntu 24.04 with CUDA 13.0. ggml kernels
           # are built for sm_89 plus compute_89 PTX, which the driver
           # JIT-compiles on newer GPUs. CUDA objects must be position
           # independent to link into the shared library. cuBLAS is linked
@@ -72,7 +72,7 @@ jobs:
             runs_on: lookback-linux-cuda
             features: cuda
             lib_ext: so
-            asset_suffix: _cuda-x86_64_v3-linux-cuda12.8-cc89
+            asset_suffix: _cuda-x86_64_v3-linux-cuda13.0-cc89
             extra_env: MAX_GLIBC=2.39 MAX_GLIBCXX=3.4.33 RUSTFLAGS=-Ctarget-cpu=x86-64-v3 CMAKE_CUDA_ARCHITECTURES=89 CMAKE_POSITION_INDEPENDENT_CODE=ON REQUIRED_DEPS=libcuda.so.1
           # GitHub-hosted Apple Silicon: the self-hosted macOS runner of the
           # organization is dedicated to another repository.
@@ -194,7 +194,7 @@ jobs:
     name: Publish GitHub Release
     if: github.server_url == 'https://github.com'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # xz -9 over the CUDA plugins takes far longer than for a single small
     # plugin.
     timeout-minutes: 120
