@@ -3,8 +3,10 @@ name: Release
 # Maintained in a private source repository and published here by its release
 # sync together with the rest of .github/; changes made here are overwritten.
 # The release sync pushes a vMAJOR.MINOR.PATCH tag, which builds every plugin
-# for every supported platform and attaches the binaries, SHA256SUMS and
-# build provenance attestations to the GitHub Release for the tag.
+# for every supported platform and attaches the binaries, the manifests for
+# the jobworkerp plugin registry (jobworkerp-plugin.<id>.json, one per
+# plugin-variants/<id>.json), SHA256SUMS and build provenance attestations to
+# the GitHub Release for the tag.
 #
 # Self-hosted runners are shared with other public repositories, so only a
 # tag push (which needs write access) may start this workflow, the build jobs
@@ -42,9 +44,46 @@ env:
     llama-cpp-reranker-runner:message_vectordb_reranker_runner
 
 jobs:
+  # The checks that read only the sources, on a GitHub-hosted runner (the
+  # self-hosted image is not guaranteed to have Python), so that they fail
+  # before the builds.
+  checks:
+    name: Source checks
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The submodules are path dependencies that cargo metadata reads; the
+      # llama.cpp sources nested in them are only needed to build.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      # The manifest declares the ABI version of plugin-variants/; it must be
+      # the one of the jobworkerp-plugin-abi Cargo.lock pins for every build.
+      - name: Check plugin ABI version
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-plugin-abi@5a290410f626da122686af08de06d73cc0cba7bf
+        with:
+          definitions: plugin-variants/*.json
+
+      # Catches a registry action pinned by mistake to a commit off the
+      # registry's main. It runs at the pinned commit itself, so it cannot
+      # catch a tampered pin: the review of this repository keeps the pins on
+      # reviewed commits.
+      - name: Check registry action pins
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-pinned-actions@5a290410f626da122686af08de06d73cc0cba7bf
+
   build:
     name: Build ${{ matrix.name }}
     if: github.server_url == 'https://github.com'
+    needs: checks
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 180
     strategy:
@@ -177,6 +216,13 @@ jobs:
           forbidden-deps: 'libnccl* libcudart* libcublas*'
           required-deps: ${{ env.REQUIRED_DEPS }}
 
+      # jobworkerp falls back to the V1 and legacy entry points, which are
+      # undefined behaviour across separately built binaries.
+      - name: Check plugin entry points
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-plugin-exports@5a290410f626da122686af08de06d73cc0cba7bf
+        with:
+          files: ${{ steps.staged.outputs.files }}
+
       # Stored uncompressed: the publish job compresses with xz anyway, and
       # zipping the CUDA plugins (statically linked cuBLAS, over 1 GB each)
       # would only cost time.
@@ -214,12 +260,23 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Compress plugins and write checksums and release notes
+      # The manifests record the SHA-256 and size of the uncompressed
+      # libraries, so they are written before compressing, outside dist/.
+      - name: Write the plugin manifests
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/plugin-manifest@5a290410f626da122686af08de06d73cc0cba7bf
+        with:
+          definitions: plugin-variants/*.json
+          tag: ${{ github.ref_name }}
+          dist: dist
+          output-dir: ${{ runner.temp }}/manifests
+
+      - name: Compress plugins, add the manifests, write checksums and release notes
         run: |
           df -h .
           ls -l dist
           xz -9 -T0 dist/*
-          (cd dist && sha256sum -- *.xz >SHA256SUMS && cat SHA256SUMS)
+          cp "${RUNNER_TEMP}/manifests/"jobworkerp-plugin.*.json dist/
+          (cd dist && sha256sum -- *.xz jobworkerp-plugin.*.json >SHA256SUMS && cat SHA256SUMS)
           # The release sync commit lists the changes since the previous release.
           git log -1 --format=%B >release-notes.md
           cat release-notes.md
@@ -227,7 +284,9 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.xz
+          subject-path: |
+            dist/*.xz
+            dist/jobworkerp-plugin.*.json
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
@@ -238,4 +297,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/*.xz
+            dist/jobworkerp-plugin.*.json
             dist/SHA256SUMS

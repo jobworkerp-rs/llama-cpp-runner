@@ -78,6 +78,15 @@ For iterative work, prefer validating the target crate first before running the 
   CMAKE_POSITION_INDEPENDENT_CODE=ON CMAKE_CUDA_ARCHITECTURES=89 cargo build --release --features cuda
   ```
 - Prebuilt plugins are attached to the [GitHub Releases](https://github.com/jobworkerp-rs/llama-cpp-runner/releases) with their runtime requirements.
+- Each release also carries the manifests for the [jobworkerp plugin registry](https://github.com/jobworkerp-rs/jobworkerp-plugin-registry) (`jobworkerp-plugin.<id>.json`); the definitions are in `plugin-variants/`. A plugin installed from the registry is registered under the registry's runner name, while a library placed in `PLUGINS_RUNNER_DIR` keeps its own name.
+
+  | Registry id | Runner name | Variants | Name in `PLUGINS_RUNNER_DIR` |
+  |---|---|---|---|
+  | `llama-cpp-prompt` | `LlamaCppPromptRunner` | `cpu-v3`, `cuda13.0-cc89`, `metal` | `LLMPromptRunner` |
+  | `llama-cpp-embedding` | `LlamaCppEmbeddingRunner` | `cpu-v3`, `cuda13.0-cc89`, `metal` | `EmbeddingLlmRunner` |
+  | `llama-cpp-reranker` | `LlamaCppRerankerRunner` | `cpu-v3`, `cuda13.0-cc89`, `metal` | `RerankerRunner` |
+
+  The `cpu-v3` and `cuda13.0-cc89` builds need an x86-64-v3 CPU (AVX2). The registry has no field for this requirement yet, so jobworkerp-conductor does not check it: install them only on hosts with an x86-64-v3 CPU.
 
 ## License
 

@@ -78,6 +78,15 @@ cargo clippy --workspace --all-targets
   CMAKE_POSITION_INDEPENDENT_CODE=ON CMAKE_CUDA_ARCHITECTURES=89 cargo build --release --features cuda
   ```
 - ビルド済みのプラグインは動作要件とともに [GitHub Releases](https://github.com/jobworkerp-rs/llama-cpp-runner/releases) に添付しています。
+- 各リリースには、[jobworkerp のプラグインのレジストリ](https://github.com/jobworkerp-rs/jobworkerp-plugin-registry)向けの manifest（`jobworkerp-plugin.<id>.json`）も添付しています。定義は `plugin-variants/` にあります。レジストリからインストールしたプラグインはレジストリの runner 名で登録されます。`PLUGINS_RUNNER_DIR` に置いたライブラリは、プラグイン自身の名前のままです。
+
+  | レジストリの id | runner 名 | variant | `PLUGINS_RUNNER_DIR` での名前 |
+  |---|---|---|---|
+  | `llama-cpp-prompt` | `LlamaCppPromptRunner` | `cpu-v3`、`cuda13.0-cc89`、`metal` | `LLMPromptRunner` |
+  | `llama-cpp-embedding` | `LlamaCppEmbeddingRunner` | `cpu-v3`、`cuda13.0-cc89`、`metal` | `EmbeddingLlmRunner` |
+  | `llama-cpp-reranker` | `LlamaCppRerankerRunner` | `cpu-v3`、`cuda13.0-cc89`、`metal` | `RerankerRunner` |
+
+  `cpu-v3` と `cuda13.0-cc89` は x86-64-v3（AVX2）の CPU を要します。レジストリにはまだこの要件を表す項目がないため、jobworkerp-conductor はこれを確かめません。x86-64-v3 の CPU のホストにだけインストールしてください。
 
 ## ライセンス
 

@@ -1,0 +1,27 @@
+{
+  "id": "llama-cpp-reranker",
+  "runner_name": "LlamaCppRerankerRunner",
+  "abi": { "major": 1, "minor": 1 },
+  "variants": [
+    {
+      "name": "cpu-v3",
+      "target": "x86_64-unknown-linux-gnu",
+      "asset": "message_vectordb_reranker_runner-x86_64_v3-linux.so.xz",
+      "file_name": "libmessage_vectordb_reranker_runner.so"
+    },
+    {
+      "name": "cuda13.0-cc89",
+      "target": "x86_64-unknown-linux-gnu",
+      "accelerator": { "type": "nvidia_cuda", "min_compute_capability": "8.9", "min_driver_version": "580" },
+      "asset": "message_vectordb_reranker_runner_cuda-x86_64_v3-linux-cuda13.0-cc89.so.xz",
+      "file_name": "libmessage_vectordb_reranker_runner.so"
+    },
+    {
+      "name": "metal",
+      "target": "aarch64-apple-darwin",
+      "requires": { "min_macos": "14.0" },
+      "asset": "message_vectordb_reranker_runner_metal-aarch64-darwin.dylib.xz",
+      "file_name": "libmessage_vectordb_reranker_runner.dylib"
+    }
+  ]
+}

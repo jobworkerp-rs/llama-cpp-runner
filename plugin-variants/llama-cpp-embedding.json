@@ -1,0 +1,27 @@
+{
+  "id": "llama-cpp-embedding",
+  "runner_name": "LlamaCppEmbeddingRunner",
+  "abi": { "major": 1, "minor": 1 },
+  "variants": [
+    {
+      "name": "cpu-v3",
+      "target": "x86_64-unknown-linux-gnu",
+      "asset": "embedding_llm-x86_64_v3-linux.so.xz",
+      "file_name": "libembedding_llm.so"
+    },
+    {
+      "name": "cuda13.0-cc89",
+      "target": "x86_64-unknown-linux-gnu",
+      "accelerator": { "type": "nvidia_cuda", "min_compute_capability": "8.9", "min_driver_version": "580" },
+      "asset": "embedding_llm_cuda-x86_64_v3-linux-cuda13.0-cc89.so.xz",
+      "file_name": "libembedding_llm.so"
+    },
+    {
+      "name": "metal",
+      "target": "aarch64-apple-darwin",
+      "requires": { "min_macos": "14.0" },
+      "asset": "embedding_llm_metal-aarch64-darwin.dylib.xz",
+      "file_name": "libembedding_llm.dylib"
+    }
+  ]
+}
