@@ -6,12 +6,14 @@
     {
       "name": "cpu-v3",
       "target": "x86_64-unknown-linux-gnu",
+      "requires": { "x86_64_level": "v3" },
       "asset": "message_vectordb_reranker_runner-x86_64_v3-linux.so.xz",
       "file_name": "libmessage_vectordb_reranker_runner.so"
     },
     {
       "name": "cuda13.0-cc89",
       "target": "x86_64-unknown-linux-gnu",
+      "requires": { "x86_64_level": "v3" },
       "accelerator": { "type": "nvidia_cuda", "min_compute_capability": "8.9", "min_driver_version": "580" },
       "asset": "message_vectordb_reranker_runner_cuda-x86_64_v3-linux-cuda13.0-cc89.so.xz",
       "file_name": "libmessage_vectordb_reranker_runner.so"

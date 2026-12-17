@@ -48,7 +48,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 url = { workspace = true }
-base64 = "0.22.1"
+base64 = "0.23.0"
 
 [features]
 #default = ["cuda"]

@@ -50,7 +50,7 @@ jobs:
   checks:
     name: Source checks
     if: github.server_url == 'https://github.com'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       # The submodules are path dependencies that cargo metadata reads; the
@@ -69,7 +69,7 @@ jobs:
       # The manifest declares the ABI version of plugin-variants/; it must be
       # the one of the jobworkerp-plugin-abi Cargo.lock pins for every build.
       - name: Check plugin ABI version
-        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-plugin-abi@5a290410f626da122686af08de06d73cc0cba7bf
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-plugin-abi@8274959061c7631309d1ac6dbed28bea96cc73aa
         with:
           definitions: plugin-variants/*.json
 
@@ -78,7 +78,7 @@ jobs:
       # catch a tampered pin: the review of this repository keeps the pins on
       # reviewed commits.
       - name: Check registry action pins
-        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-pinned-actions@5a290410f626da122686af08de06d73cc0cba7bf
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-pinned-actions@8274959061c7631309d1ac6dbed28bea96cc73aa
 
   build:
     name: Build ${{ matrix.name }}
@@ -219,7 +219,7 @@ jobs:
       # jobworkerp falls back to the V1 and legacy entry points, which are
       # undefined behaviour across separately built binaries.
       - name: Check plugin entry points
-        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-plugin-exports@5a290410f626da122686af08de06d73cc0cba7bf
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/check-plugin-exports@8274959061c7631309d1ac6dbed28bea96cc73aa
         with:
           files: ${{ steps.staged.outputs.files }}
 
@@ -240,7 +240,7 @@ jobs:
     name: Publish GitHub Release
     if: github.server_url == 'https://github.com'
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # xz -9 over the CUDA plugins takes far longer than for a single small
     # plugin.
     timeout-minutes: 120
@@ -263,7 +263,7 @@ jobs:
       # The manifests record the SHA-256 and size of the uncompressed
       # libraries, so they are written before compressing, outside dist/.
       - name: Write the plugin manifests
-        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/plugin-manifest@5a290410f626da122686af08de06d73cc0cba7bf
+        uses: jobworkerp-rs/jobworkerp-plugin-registry/actions/plugin-manifest@8274959061c7631309d1ac6dbed28bea96cc73aa
         with:
           definitions: plugin-variants/*.json
           tag: ${{ github.ref_name }}
@@ -289,7 +289,7 @@ jobs:
             dist/jobworkerp-plugin.*.json
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}

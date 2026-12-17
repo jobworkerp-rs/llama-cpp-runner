@@ -86,7 +86,7 @@ For iterative work, prefer validating the target crate first before running the 
   | `llama-cpp-embedding` | `LlamaCppEmbeddingRunner` | `cpu-v3`, `cuda13.0-cc89`, `metal` | `EmbeddingLlmRunner` |
   | `llama-cpp-reranker` | `LlamaCppRerankerRunner` | `cpu-v3`, `cuda13.0-cc89`, `metal` | `RerankerRunner` |
 
-  The `cpu-v3` and `cuda13.0-cc89` builds need an x86-64-v3 CPU (AVX2). The registry has no field for this requirement yet, so jobworkerp-conductor does not check it: install them only on hosts with an x86-64-v3 CPU.
+  The `cpu-v3` and `cuda13.0-cc89` builds need an x86-64-v3 CPU (AVX2) and declare it as `requires.x86_64_level` in the registry. jobworkerp-conductor 0.1.6 or later checks it against the CPU level that jobworkerp 0.28.0 or later reports; with an older jobworkerp it warns that the level cannot be verified. Older conductor versions treat these builds as unsupported. If you place a build in `PLUGINS_RUNNER_DIR` yourself, check the CPU first.
 
 ## License
 
